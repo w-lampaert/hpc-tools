@@ -1009,8 +1009,9 @@
         },
         {
           "choices": [
-            "agent",
             "agent-boundary",
+            "agent-codex",
+            "agent-copilot",
             "conda",
             "generic",
             "r"
@@ -3757,8 +3758,9 @@
         },
         {
           "choices": [
-            "agent",
             "agent-boundary",
+            "agent-codex",
+            "agent-copilot",
             "conda",
             "generic",
             "r"

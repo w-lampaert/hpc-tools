@@ -162,6 +162,99 @@ class RestrictedBoundaryTests(unittest.TestCase):
         self.assertIn("required = true", config)
         self.assertNotIn("hpc-agent-reap", definition)
 
+    def test_packaged_copilot_config_connects_only_to_the_relay(self) -> None:
+        assets = resources.files("hpc_tools.data").joinpath("containers", "agent")
+        config = json.loads(assets.joinpath("copilot-mcp-config.json").read_text(
+            encoding="utf-8"
+        ))
+        self.assertEqual(["hpc-tools"], list(config["mcpServers"]))
+        server = config["mcpServers"]["hpc-tools"]
+        self.assertEqual("local", server["type"])
+        self.assertEqual("hpc-mcp-relay", server["command"])
+        self.assertEqual([], server["args"])
+        self.assertEqual(["*"], server["tools"])
+
+    def test_copilot_agent_requires_socket_and_token(self) -> None:
+        wrapper = resources.files("hpc_tools.data").joinpath(
+            "containers", "agent", "copilot-agent"
+        ).read_text(encoding="utf-8")
+        for extra_env, error in (
+            ({"COPILOT_GITHUB_TOKEN": "fake-token"}, "HPC_TOOLS_MCP_SOCKET"),
+            ({"HPC_TOOLS_MCP_SOCKET": "/tmp/fake.sock"}, "COPILOT_GITHUB_TOKEN"),
+        ):
+            with self.subTest(error=error):
+                result = subprocess.run(
+                    ["sh", "-c", wrapper],
+                    env={"PATH": "/usr/bin:/bin", **extra_env},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertIn(error, result.stderr)
+
+    def test_copilot_agent_sets_up_private_home_and_forwards_prompt(self) -> None:
+        assets = resources.files("hpc_tools.data").joinpath("containers", "agent")
+        source = assets.joinpath("copilot-agent").read_text(encoding="utf-8")
+        for tokens, expected_token in (
+            ({"COPILOT_GITHUB_TOKEN": "preferred", "GH_TOKEN": "other"}, "preferred"),
+            ({"GH_TOKEN": "fallback"}, "fallback"),
+            ({"GITHUB_TOKEN": "last-fallback"}, "last-fallback"),
+        ):
+            with self.subTest(tokens=list(tokens)), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                image_assets = root / "image-assets"
+                skill = image_assets / "skills" / "hpc-delegated-slurm"
+                skill.mkdir(parents=True)
+                (skill / "SKILL.md").write_text("test skill\n", encoding="utf-8")
+                config = assets.joinpath("copilot-mcp-config.json").read_text(encoding="utf-8")
+                (image_assets / "mcp-config.json").write_text(config, encoding="utf-8")
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                copilot = bin_dir / "copilot"
+                copilot.write_text(
+                    '#!/bin/sh\n'
+                    'printf "%s" "$COPILOT_HOME" > "$RECORD_DIR/home"\n'
+                    'printf "%s" "$COPILOT_GITHUB_TOKEN" > "$RECORD_DIR/token"\n'
+                    'printf "%s\\n" "${GH_TOKEN-unset}" "${GITHUB_TOKEN-unset}" > "$RECORD_DIR/aliases"\n'
+                    'printf "%s\\n" "$@" > "$RECORD_DIR/args"\n'
+                    'cat > "$RECORD_DIR/prompt"\n',
+                    encoding="utf-8",
+                )
+                copilot.chmod(0o755)
+                wrapper = source.replace("/opt/hpc-tools", str(image_assets)).replace(
+                    "/tmp/copilot-home.XXXXXX", str(root / "copilot-home.XXXXXX")
+                )
+                result = subprocess.run(
+                    ["sh", "-c", wrapper, "copilot-agent", "-", "--model=test"],
+                    env={
+                        "PATH": f"{bin_dir}:/usr/bin:/bin",
+                        "HPC_TOOLS_MCP_SOCKET": "/tmp/fake.sock",
+                        "RECORD_DIR": directory,
+                        **tokens,
+                    },
+                    input="bounded prompt\n",
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                home = Path((root / "home").read_text(encoding="utf-8"))
+                self.assertEqual(0o700, stat.S_IMODE(home.stat().st_mode))
+                config_path = home / "mcp-config.json"
+                self.assertEqual(0o600, stat.S_IMODE(config_path.stat().st_mode))
+                self.assertEqual(config, config_path.read_text(encoding="utf-8"))
+                self.assertTrue((home / "skills" / "hpc-delegated-slurm" / "SKILL.md").is_file())
+                self.assertEqual(expected_token, (root / "token").read_text(encoding="utf-8"))
+                self.assertEqual("unset\nunset\n", (root / "aliases").read_text(encoding="utf-8"))
+                self.assertEqual("bounded prompt\n", (root / "prompt").read_text(encoding="utf-8"))
+                args = (root / "args").read_text(encoding="utf-8").splitlines()
+                self.assertNotIn("-", args)
+                self.assertIn("--model=test", args)
+                self.assertIn("--disable-builtin-mcps", args)
+                self.assertIn("--deny-tool=url", args)
+                available = next(arg for arg in args if arg.startswith("--available-tools="))
+                self.assertIn("hpc-tools", available.split("=", 1)[1].split(","))
+                self.assertNotIn("web_fetch", available.split("=", 1)[1].split(","))
+
     def test_parent_template_requests_requeue_and_forwards_lifecycle_signals(self) -> None:
         template = (
             resources.files("hpc_tools.data")

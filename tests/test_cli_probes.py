@@ -227,6 +227,16 @@ class CliCoreTests(unittest.TestCase):
             )
 
             self.assertEqual(0, args.handler(args, make_profile()))
+            definition = (output / "Apptainer.def").read_text(encoding="utf-8")
+            self.assertIn("npm install --global @github/copilot@1.0.124", definition)
+            self.assertIn("copilot-agent /opt/hpc-tools/copilot-agent", definition)
+            self.assertIn("copilot-mcp-config.json /opt/hpc-tools/mcp-config.json", definition)
+            self.assertNotIn("@openai/codex", definition)
+            for name in ("copilot-agent", "copilot-mcp-config.json", "hpc-mcp-relay"):
+                self.assertTrue((output / name).is_file())
+            self.assertTrue(
+                (output / "skills" / "hpc-delegated-slurm" / "SKILL.md").is_file()
+            )
             slurm_path = output / "restricted-agent.slurm"
             slurm = slurm_path.read_text(encoding="utf-8")
             self.assertIn("agent=copilot\n", slurm)

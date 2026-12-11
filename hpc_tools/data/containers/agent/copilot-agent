@@ -30,10 +30,7 @@ if [ "${1:-}" = "-" ]; then
     shift
 fi
 
-# Approval prompts cannot be answered, so tools are pre-approved, but only the
-# listed tools exist: no subagents, no ask_user, no web_fetch. Deny rules win over
-# allow rules, so URL access is also blocked from shell commands. The built-in
-# GitHub MCP server is disabled so only the hpc-tools relay remains.
+# Tool permissions are not a network isolation boundary for shell commands.
 exec copilot \
     --available-tools='bash,read_bash,write_bash,stop_bash,list_bash,create,edit,apply_patch,view,glob,grep,skill,hpc-tools' \
     --allow-all-tools \
