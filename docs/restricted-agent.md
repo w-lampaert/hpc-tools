@@ -300,10 +300,16 @@ Every launched controller generation creates this protected directory:
 └── codex-stderr.log
 ```
 
+For `copilot-agent`, the corresponding files are `copilot-mcp-config.json`
+(when readable from the image), `copilot-events.jsonl`, and
+`copilot-stderr.log`. For other agent commands, stdout and stderr are saved as
+`agent-stdout.log` and `agent-stderr.log`, without assuming an event format.
+The launcher identifies the packaged agents by the command's executable name.
+
 Files are mode `0600` and directories are mode `0700`. `provenance.json`
-records hashes for the prompt, manifest, agent image, Codex configuration, and
+records hashes for the prompt, manifest, agent image, agent configuration, and
 captured profile policy and configuration;
-the Codex and hpc-tools versions; the exact agent argv; and the Git commit and
+the packaged agent and hpc-tools versions; the exact agent argv; and the Git commit and
 dirty flag for both hpc-tools and `work_root` when those directories are Git
 checkouts. Hashing the complete SIF is intentional evidence but can add startup
 I/O for a large image. A missing Git checkout or unavailable in-image metadata
@@ -311,7 +317,9 @@ is recorded as `null`; it is not guessed.
 
 The ledger receives a `controller_artifacts` audit event pointing to these
 files. `codex-events.jsonl` contains every event emitted by `codex exec --json`;
-it is an execution trace, not a transcript of private model reasoning.
+it is an execution trace, not a transcript of private model reasoning. Copilot
+stdout is captured separately; the audit report summarizes the log file without
+parsing either agent's event format.
 
 The batch shell runs the launcher in the background and forwards `USR1`,
 `TERM`, and `INT`; replacing that pattern with a foreground invocation can

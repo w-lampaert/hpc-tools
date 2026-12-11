@@ -410,6 +410,8 @@ class RestrictedBoundaryTests(unittest.TestCase):
             self.assertEqual("bounded objective\n", artifacts.prompt_path.read_text(encoding="utf-8"))
             provenance = json.loads(artifacts.provenance_path.read_text(encoding="utf-8"))
             self.assertEqual("codex-cli 0.150.1", provenance["codex"]["version"])
+            self.assertEqual("codex-events.jsonl", artifacts.event_log.name)
+            self.assertEqual("codex-stderr.log", artifacts.diagnostic_log.name)
             self.assertEqual("abc", provenance["work_source"]["commit"])
             self.assertEqual(
                 runtime.controller_authority.policy_sha256,
@@ -430,6 +432,105 @@ class RestrictedBoundaryTests(unittest.TestCase):
                 artifacts.diagnostic_log,
             ):
                 self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
+
+    def test_parent_attempt_artifacts_record_copilot_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, paths = self._fixture(Path(directory))
+            config = '{"mcpServers":{"hpc-tools":{}}}\n'
+            with (
+                mock.patch(
+                    "hpc_tools.restricted_launch._read_image_text",
+                    side_effect=["1.0.124\n", config],
+                ) as read_image,
+                mock.patch("hpc_tools.restricted_launch._git_revision", return_value=None),
+            ):
+                artifacts = restricted_launch._prepare_agent_artifacts(
+                    manifest=runtime.manifest,
+                    policy=runtime.manifest.filesystem,
+                    generation=1,
+                    prompt_file=None,
+                    agent_image=paths["container"],
+                    agent_command=["/usr/local/bin/copilot-agent", "-"],
+                    controller_authority=runtime.controller_authority,
+                )
+
+            read_image.assert_has_calls(
+                [
+                    mock.call(
+                        runtime.manifest.filesystem,
+                        paths["container"],
+                        ["copilot", "--version"],
+                    ),
+                    mock.call(
+                        runtime.manifest.filesystem,
+                        paths["container"],
+                        ["cat", "/opt/hpc-tools/mcp-config.json"],
+                    ),
+                ]
+            )
+            provenance = json.loads(artifacts.provenance_path.read_text(encoding="utf-8"))
+            self.assertNotIn("codex", provenance)
+            self.assertEqual("1.0.124", provenance["copilot"]["version"])
+            snapshot = Path(provenance["copilot"]["config_snapshot_path"])
+            self.assertEqual("copilot-mcp-config.json", snapshot.name)
+            self.assertEqual(config, snapshot.read_text(encoding="utf-8"))
+            self.assertEqual(
+                hashlib.sha256(config.encode()).hexdigest(),
+                provenance["copilot"]["config_sha256"],
+            )
+            self.assertEqual(0o600, stat.S_IMODE(snapshot.stat().st_mode))
+            self.assertEqual("copilot-events.jsonl", artifacts.event_log.name)
+            self.assertEqual("copilot-stderr.log", artifacts.diagnostic_log.name)
+
+    def test_parent_attempt_artifacts_use_generic_metadata_for_custom_agents(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, paths = self._fixture(Path(directory))
+            with (
+                mock.patch("hpc_tools.restricted_launch._read_image_text") as read_image,
+                mock.patch("hpc_tools.restricted_launch._git_revision", return_value=None),
+            ):
+                artifacts = restricted_launch._prepare_agent_artifacts(
+                    manifest=runtime.manifest,
+                    policy=runtime.manifest.filesystem,
+                    generation=1,
+                    prompt_file=None,
+                    agent_image=paths["container"],
+                    agent_command=["custom-agent", "--batch"],
+                    controller_authority=runtime.controller_authority,
+                )
+            read_image.assert_not_called()
+            provenance = json.loads(artifacts.provenance_path.read_text(encoding="utf-8"))
+            self.assertEqual({"kind": "custom"}, provenance["agent"])
+            self.assertNotIn("codex", provenance)
+            self.assertEqual("agent-stdout.log", artifacts.event_log.name)
+            self.assertEqual("agent-stderr.log", artifacts.diagnostic_log.name)
+            self.assertEqual(str(artifacts.event_log), provenance["logs"]["stdout"])
+            self.assertNotIn("events", provenance["logs"])
+
+    def test_parent_attempt_copilot_metadata_can_be_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, paths = self._fixture(Path(directory))
+            with (
+                mock.patch(
+                    "hpc_tools.restricted_launch._read_image_text",
+                    side_effect=[None, None],
+                ),
+                mock.patch("hpc_tools.restricted_launch._git_revision", return_value=None),
+            ):
+                artifacts = restricted_launch._prepare_agent_artifacts(
+                    manifest=runtime.manifest,
+                    policy=runtime.manifest.filesystem,
+                    generation=1,
+                    prompt_file=None,
+                    agent_image=paths["container"],
+                    agent_command=["copilot-agent", "-"],
+                    controller_authority=runtime.controller_authority,
+                )
+            provenance = json.loads(artifacts.provenance_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                {"version": None, "config_snapshot_path": None, "config_sha256": None},
+                provenance["copilot"],
+            )
 
     def test_apptainer_like_clean_environment_exposes_no_scheduler_commands(self) -> None:
         """Exercise the generated argv through a clean-environment runtime shim.

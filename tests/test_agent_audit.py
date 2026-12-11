@@ -158,6 +158,42 @@ class AgentAuditTests(unittest.TestCase):
             self.assertEqual("submitted", operation["submission_events"][0]["event"])
             self.assertIn("audit_events:", agent_audit.format_report(report))
 
+    def test_report_lists_copilot_artifacts_without_parsing_event_format(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._manifest(root)
+            ledger_path = root / "delegations.sqlite3"
+            ledger = delegation.DelegationLedger(ledger_path)
+            ledger.register(manifest)
+            artifacts = root / "artifacts"
+            artifacts.mkdir()
+            provenance = artifacts / "provenance.json"
+            event_log = artifacts / "copilot-events.jsonl"
+            diagnostic_log = artifacts / "copilot-stderr.log"
+            for path, contents in (
+                (provenance, "{}\n"),
+                (event_log, "unparsed event data\n"),
+                (diagnostic_log, "diagnostic\n"),
+            ):
+                path.write_text(contents, encoding="utf-8")
+                path.chmod(0o600)
+            ledger.record_controller_artifacts(
+                manifest,
+                generation=1,
+                artifact_directory=str(artifacts),
+                provenance_path=str(provenance),
+                event_log=str(event_log),
+                diagnostic_log=str(diagnostic_log),
+            )
+
+            report = agent_audit.build_report(
+                ledger_path, submissions_database=root / "missing.sqlite3"
+            )
+            summary = report["delegations"][0]["controller_attempts"][0]["artifacts"]
+            self.assertEqual(str(event_log), summary["event_log_file"]["path"])
+            self.assertTrue(summary["event_log_file"]["exists"])
+            self.assertEqual(str(diagnostic_log), summary["diagnostic_log_file"]["path"])
+
     def test_report_exposes_quote_maxima_without_mutating_the_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

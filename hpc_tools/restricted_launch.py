@@ -617,21 +617,39 @@ def _prepare_agent_artifacts(
         _write_private_bytes(prompt_snapshot, prompt_contents)
         prompt_sha256 = hashlib.sha256(prompt_contents).hexdigest()
 
-    codex_version_output = _read_image_text(policy, agent_image, ["codex", "--version"])
-    codex_version = codex_version_output.strip() if codex_version_output else None
-    codex_config = _read_image_text(
-        policy, agent_image, ["cat", "/opt/hpc-tools/config.toml"]
-    )
-    codex_config_snapshot = None
-    codex_config_sha256 = None
-    if codex_config is not None:
-        encoded_config = codex_config.encode("utf-8")
-        codex_config_snapshot = attempt_directory / "codex-config.toml"
-        _write_private_bytes(codex_config_snapshot, encoded_config)
-        codex_config_sha256 = hashlib.sha256(encoded_config).hexdigest()
+    agent_kind = {
+        "codex-agent": "codex",
+        "copilot-agent": "copilot",
+    }.get(Path(agent_command[0]).name)
+    agent_metadata: dict[str, str | None] = {}
+    if agent_kind is not None:
+        version_output = _read_image_text(policy, agent_image, [agent_kind, "--version"])
+        config_name = (
+            "codex-config.toml" if agent_kind == "codex" else "copilot-mcp-config.json"
+        )
+        image_config = (
+            "/opt/hpc-tools/config.toml"
+            if agent_kind == "codex"
+            else "/opt/hpc-tools/mcp-config.json"
+        )
+        agent_config = _read_image_text(policy, agent_image, ["cat", image_config])
+        config_snapshot = None
+        config_sha256 = None
+        if agent_config is not None:
+            encoded_config = agent_config.encode("utf-8")
+            config_snapshot = attempt_directory / config_name
+            _write_private_bytes(config_snapshot, encoded_config)
+            config_sha256 = hashlib.sha256(encoded_config).hexdigest()
+        agent_metadata = {
+            "version": version_output.strip() if version_output else None,
+            "config_snapshot_path": str(config_snapshot) if config_snapshot else None,
+            "config_sha256": config_sha256,
+        }
 
-    event_log = attempt_directory / "codex-events.jsonl"
-    diagnostic_log = attempt_directory / "codex-stderr.log"
+    log_prefix = agent_kind or "agent"
+    event_name = f"{log_prefix}-events.jsonl" if agent_kind else "agent-stdout.log"
+    event_log = attempt_directory / event_name
+    diagnostic_log = attempt_directory / f"{log_prefix}-stderr.log"
     _write_private_bytes(event_log, b"")
     _write_private_bytes(diagnostic_log, b"")
     provenance_path = attempt_directory / "provenance.json"
@@ -663,20 +681,14 @@ def _prepare_agent_artifacts(
             "path": str(agent_image),
             "sha256": _sha256_file(agent_image),
         },
-        "codex": {
-            "version": codex_version,
-            "config_snapshot_path": (
-                str(codex_config_snapshot) if codex_config_snapshot else None
-            ),
-            "config_sha256": codex_config_sha256,
-        },
+        agent_kind or "agent": agent_metadata if agent_kind else {"kind": "custom"},
         "hpc_tools": {
             "version": __version__,
             "source_revision": _git_revision(Path(__file__).resolve().parents[1]),
         },
         "work_source": _git_revision(policy.work_root),
         "logs": {
-            "events": str(event_log),
+            ("events" if agent_kind else "stdout"): str(event_log),
             "diagnostics": str(diagnostic_log),
         },
     }
