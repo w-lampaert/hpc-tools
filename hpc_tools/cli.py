@@ -129,7 +129,7 @@ LOCAL_COMMANDS = {
     "agent",
 }
 PROBE_KINDS = {"hardware", "cuda-device-properties"}
-CONTAINER_KINDS = {"agent", "agent-boundary", "generic", "r", "conda"}
+CONTAINER_KINDS = {"agent-codex", "agent-copilot", "agent-boundary", "generic", "r", "conda"}
 JSON_NATIVE_HANDLERS = {
     "cmd_capabilities",
     "cmd_benchmark_summarize",

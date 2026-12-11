@@ -11,6 +11,9 @@ from hpc_tools.config import ConfigError, Profile
 from hpc_tools.remote_filesystem import install_remote_assets, plan_remote_assets
 
 
+AGENT_CONTAINER_KINDS = {"agent-boundary", "agent-codex", "agent-copilot"}
+
+
 def register(subparsers: Any, handlers: Any) -> None:
     register_probes(subparsers, handlers)
     register_containers(subparsers, handlers)
@@ -374,7 +377,13 @@ def _cuda_device_properties_bundle() -> dict[str, str]:
     }
 
 def _container_bundle(kind: str) -> dict[str, str]:
-    data = resources.files("hpc_tools.data").joinpath("containers", "apptainer" if kind == "generic" else kind)
+    if kind in AGENT_CONTAINER_KINDS:
+        directory = "agent"
+    elif kind == "generic":
+        directory = "apptainer"
+    else:
+        directory = kind
+    data = resources.files("hpc_tools.data").joinpath("containers", directory)
     if kind == "agent-boundary":
         return {
             "Apptainer.def": data.joinpath("Apptainer.def").read_text(encoding="utf-8"),
@@ -382,31 +391,24 @@ def _container_bundle(kind: str) -> dict[str, str]:
                 encoding="utf-8"
             ),
         }
-    if kind == "agent":
-        delegated_skill = data.joinpath("skills", "hpc-delegated-slurm")
+    if kind == "agent-codex":
         return {
             "Apptainer.def": data.joinpath("Apptainer.def").read_text(encoding="utf-8"),
-            "hpc-mcp-relay": resources.files("hpc_tools").joinpath("mcp_bridge.py").read_text(
-                encoding="utf-8"
-            ),
             "codex-agent": data.joinpath("codex-agent").read_text(encoding="utf-8"),
             "config.toml": data.joinpath("codex-config.toml").read_text(encoding="utf-8"),
-            "task.md": data.joinpath("task.md").read_text(encoding="utf-8"),
-            "skills/hpc-delegated-slurm/SKILL.md": delegated_skill.joinpath(
-                "SKILL.md"
-            ).read_text(encoding="utf-8"),
-            "skills/hpc-delegated-slurm/references/job-design.md": delegated_skill.joinpath(
-                "references", "job-design.md"
-            ).read_text(encoding="utf-8"),
-            "skills/hpc-delegated-slurm/references/arrays.md": delegated_skill.joinpath(
-                "references", "arrays.md"
-            ).read_text(encoding="utf-8"),
-            "skills/hpc-delegated-slurm/references/result-validation.md": delegated_skill.joinpath(
-                "references", "result-validation.md"
-            ).read_text(encoding="utf-8"),
             "restricted-agent.slurm": data.joinpath("restricted-agent.slurm").read_text(
                 encoding="utf-8"
             ),
+            **_agent_common_assets(data),
+        }
+    if kind == "agent-copilot":
+        return {
+            "Apptainer.def": data.joinpath("apptainer_copilot.def").read_text(encoding="utf-8"),
+            "copilot-agent": data.joinpath("copilot-agent").read_text(encoding="utf-8"),
+            "copilot-mcp-config.json": data.joinpath("copilot-mcp-config.json").read_text(
+                encoding="utf-8"
+            ),
+            **_agent_common_assets(data),
         }
     if kind == "generic":
         return {
@@ -432,6 +434,25 @@ def _container_bundle(kind: str) -> dict[str, str]:
             "labels.txt": data.joinpath("labels.txt").read_text(encoding="utf-8"),
         }
     raise ConfigError(f"unsupported container kind: {kind}")
+
+def _agent_common_assets(data: Any) -> dict[str, str]:
+    delegated_skill = data.joinpath("skills", "hpc-delegated-slurm")
+    assets = {
+        "hpc-mcp-relay": resources.files("hpc_tools").joinpath("mcp_bridge.py").read_text(
+            encoding="utf-8"
+        ),
+        "task.md": data.joinpath("task.md").read_text(encoding="utf-8"),
+    }
+    for relative in (
+        ("SKILL.md",),
+        ("references", "job-design.md"),
+        ("references", "arrays.md"),
+        ("references", "result-validation.md"),
+    ):
+        assets["skills/hpc-delegated-slurm/" + "/".join(relative)] = delegated_skill.joinpath(
+            *relative
+        ).read_text(encoding="utf-8")
+    return assets
 
 def _write_bundle_assets(output_dir: Path, bundle: dict[str, str], *, force: bool = False) -> None:
     for relative_path in bundle:

@@ -502,7 +502,7 @@ def plan_remote_assets(
             data=data,
             mode=(
                 0o700
-                if relative_path.endswith((".slurm", "codex-agent", "hpc-mcp-relay"))
+                if relative_path.endswith((".slurm", "codex-agent", "copilot-agent", "hpc-mcp-relay"))
                 else 0o600
             ),
         ))

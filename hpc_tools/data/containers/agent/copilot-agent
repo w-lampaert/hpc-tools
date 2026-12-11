@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${HPC_TOOLS_MCP_SOCKET:-}" ]; then
+    echo "copilot-agent: HPC_TOOLS_MCP_SOCKET is not set" >&2
+    exit 2
+fi
+
+if [ -z "${COPILOT_GITHUB_TOKEN:-}" ]; then
+    COPILOT_GITHUB_TOKEN=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+fi
+if [ -z "$COPILOT_GITHUB_TOKEN" ]; then
+    echo "copilot-agent: COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN is required" >&2
+    exit 2
+fi
+# Copilot reads the token from the environment, so only the other names are dropped.
+export COPILOT_GITHUB_TOKEN
+unset GH_TOKEN GITHUB_TOKEN
+
+copilot_home=$(mktemp -d /tmp/copilot-home.XXXXXX)
+chmod 0700 "$copilot_home"
+cp /opt/hpc-tools/mcp-config.json "$copilot_home/mcp-config.json"
+chmod 0600 "$copilot_home/mcp-config.json"
+cp -R /opt/hpc-tools/skills "$copilot_home/skills"
+chmod -R go-rwx "$copilot_home/skills"
+export COPILOT_HOME="$copilot_home"
+
+# A leading "-" means the prompt is read from stdin, which is Copilot's default.
+if [ "${1:-}" = "-" ]; then
+    shift
+fi
+
+# Approval prompts cannot be answered, so tools are pre-approved, but only the
+# listed tools exist: no subagents, no ask_user, no web_fetch. Deny rules win over
+# allow rules, so URL access is also blocked from shell commands. The built-in
+# GitHub MCP server is disabled so only the hpc-tools relay remains.
+exec copilot \
+    --available-tools='bash,read_bash,write_bash,stop_bash,list_bash,create,edit,apply_patch,view,glob,grep,skill,hpc-tools' \
+    --allow-all-tools \
+    --deny-tool=url \
+    --disable-builtin-mcps \
+    --no-ask-user \
+    --no-auto-update \
+    --output-format=json \
+    "$@"

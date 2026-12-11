@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "hpc-tools": {
+      "type": "local",
+      "command": "hpc-mcp-relay",
+      "args": [],
+      "tools": ["*"],
+      "timeout": 300000
+    }
+  }
+}
