@@ -19,13 +19,18 @@ umask 077
 manifest=/path/to/protected/delegation.toml
 ledger=/path/to/protected/delegations.sqlite3
 config=${HPC_TOOLS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/hpc-tools/config.toml}
-agent_image=/path/to/restricted-codex.sif
-agent_env_file=/path/to/protected/codex.env
+agent=__HPC_TOOLS_AGENT__
+case "$agent" in
+    codex|copilot) ;;
+    *) echo "Unsupported agent: $agent" >&2; exit 2 ;;
+esac
+agent_image=/path/to/restricted-"$agent".sif
+agent_env_file=/path/to/protected/"$agent".env
 prompt_file=/path/to/reviewed-task.md
 
-# codex.env must be mode 0600 and outside every directory bound into the image.
+# The agent environment file must be mode 0600 and outside every bind root.
 # The reviewed prompt must also be mode 0600 and outside every bind root.
-# For programmatic use it normally contains one line: OPENAI_API_KEY=<key>
+# Use OPENAI_API_KEY=<key> for Codex or COPILOT_GITHUB_TOKEN=<token> for Copilot.
 # Start from the generated task.md and keep the $hpc-delegated-slurm invocation.
 hpc-agent-launch \
     --manifest "$manifest" \
@@ -35,7 +40,7 @@ hpc-agent-launch \
     --agent-env-file "$agent_env_file" \
     --agent-image "$agent_image" \
     --prompt-file "$prompt_file" \
-    -- codex-agent - &
+    -- "${agent}-agent" - &
 launcher_pid=$!
 
 forward_requeue() {

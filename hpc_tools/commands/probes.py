@@ -11,7 +11,7 @@ from hpc_tools.config import ConfigError, Profile
 from hpc_tools.remote_filesystem import install_remote_assets, plan_remote_assets
 
 
-AGENT_CONTAINER_KINDS = {"agent-boundary", "agent-codex", "agent-copilot"}
+AGENT_CONTAINER_KINDS = {"agent-codex", "agent-copilot"}
 
 
 def register(subparsers: Any, handlers: Any) -> None:
@@ -396,9 +396,7 @@ def _container_bundle(kind: str) -> dict[str, str]:
             "Apptainer.def": data.joinpath("Apptainer.def").read_text(encoding="utf-8"),
             "codex-agent": data.joinpath("codex-agent").read_text(encoding="utf-8"),
             "config.toml": data.joinpath("codex-config.toml").read_text(encoding="utf-8"),
-            "restricted-agent.slurm": data.joinpath("restricted-agent.slurm").read_text(
-                encoding="utf-8"
-            ),
+            "restricted-agent.slurm": _render_agent_slurm(data, "codex"),
             **_agent_common_assets(data),
         }
     if kind == "agent-copilot":
@@ -408,6 +406,7 @@ def _container_bundle(kind: str) -> dict[str, str]:
             "copilot-mcp-config.json": data.joinpath("copilot-mcp-config.json").read_text(
                 encoding="utf-8"
             ),
+            "restricted-agent.slurm": _render_agent_slurm(data, "copilot"),
             **_agent_common_assets(data),
         }
     if kind == "generic":
@@ -434,6 +433,13 @@ def _container_bundle(kind: str) -> dict[str, str]:
             "labels.txt": data.joinpath("labels.txt").read_text(encoding="utf-8"),
         }
     raise ConfigError(f"unsupported container kind: {kind}")
+
+def _render_agent_slurm(data: Any, agent: str) -> str:
+    template = data.joinpath("restricted-agent.slurm").read_text(encoding="utf-8")
+    placeholder = "__HPC_TOOLS_AGENT__"
+    if template.count(placeholder) != 1:
+        raise ConfigError("restricted agent Slurm template must contain exactly one agent placeholder")
+    return template.replace(placeholder, agent)
 
 def _agent_common_assets(data: Any) -> dict[str, str]:
     delegated_skill = data.joinpath("skills", "hpc-delegated-slurm")

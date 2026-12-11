@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from test_cli_fixtures import *
 
-from hpc_tools.commands.probes import _container_bundle
+from hpc_tools.commands.probes import _container_bundle, _render_agent_slurm
 
 
 class CliCoreTests(unittest.TestCase):
@@ -172,12 +172,12 @@ class CliCoreTests(unittest.TestCase):
                 (output / "create_apptainer_container.slurm").read_text(encoding="utf-8"),
             )
 
-    def test_write_restricted_agent_container_bundle(self) -> None:
+    def test_write_codex_agent_container_bundle(self) -> None:
         parser = build_parser()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "agent"
             args = parser.parse_args(
-                ["write-container", "--kind", "agent", str(output)]
+                ["write-container", "--kind", "agent-codex", str(output)]
             )
 
             self.assertEqual(0, args.handler(args, make_profile()))
@@ -214,8 +214,61 @@ class CliCoreTests(unittest.TestCase):
                 ).is_file()
             )
             self.assertIn("--agent-env-file", slurm)
-            self.assertIn("-- codex-agent -", slurm)
+            self.assertIn("agent=codex\n", slurm)
+            self.assertIn('-- "${agent}-agent" -', slurm)
             self.assertFalse((output / "mcp.json").exists())
+
+    def test_write_copilot_agent_container_bundle(self) -> None:
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "agent-copilot"
+            args = parser.parse_args(
+                ["write-container", "--kind", "agent-copilot", str(output)]
+            )
+
+            self.assertEqual(0, args.handler(args, make_profile()))
+            slurm_path = output / "restricted-agent.slurm"
+            slurm = slurm_path.read_text(encoding="utf-8")
+            self.assertIn("agent=copilot\n", slurm)
+            self.assertIn("COPILOT_GITHUB_TOKEN=<token>", slurm)
+            self.assertIn('-- "${agent}-agent" -', slurm)
+            self.assertIn('--agent-env-file "$agent_env_file"', slurm)
+            self.assertIn('--prompt-file "$prompt_file"', slurm)
+            self.assertTrue(slurm_path.stat().st_mode & 0o100)
+
+    def test_agent_bundle_launchers_select_matching_agent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = root / "hpc-agent-launch"
+            launcher.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            launcher.chmod(0o755)
+            env = {
+                "HOME": directory,
+                "PATH": f"{directory}:/usr/bin:/bin",
+                "SLURM_JOB_ID": "1",
+                "SLURM_TMPDIR": directory,
+            }
+            for agent in ("codex", "copilot"):
+                with self.subTest(agent=agent):
+                    template = _container_bundle(f"agent-{agent}")["restricted-agent.slurm"]
+                    result = subprocess.run(
+                        ["bash"], input=template, text=True, capture_output=True, env=env
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    args = result.stdout.splitlines()
+                    self.assertEqual([f"{agent}-agent", "-"], args[-2:])
+                    self.assertIn(f"/path/to/restricted-{agent}.sif", args)
+                    self.assertIn(f"/path/to/protected/{agent}.env", args)
+
+    def test_agent_slurm_template_requires_one_placeholder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            template = data / "restricted-agent.slurm"
+            for content in ("agent=codex\n", "agent=__HPC_TOOLS_AGENT__\n__HPC_TOOLS_AGENT__\n"):
+                with self.subTest(content=content):
+                    template.write_text(content, encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "exactly one agent placeholder"):
+                        _render_agent_slurm(data, "codex")
 
     def test_write_agent_boundary_container_bundle(self) -> None:
         parser = build_parser()
